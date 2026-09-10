@@ -139,7 +139,39 @@ for item in portfolio.raw["results"]:
 ```
 
 Symbols are uppercased automatically — `"aapl"` and `"AAPL"` are equivalent.
+### Pandas DataFrame
 
+Screen ticker symbols from a pandas DataFrame and add the compliance verdicts
+back as columns:
+
+```python
+import pandas as pd
+from halalterminal import Client
+
+ht = Client(api_key="ht_…")
+
+df = pd.DataFrame({
+    "symbol": ["AAPL", "MSFT", "JNJ", "BAC"]
+})
+
+portfolio = ht.scan_portfolio(df["symbol"])
+
+results = {
+    item["symbol"]: item
+    for item in portfolio.raw["results"]
+}
+
+df["is_compliant"] = df["symbol"].str.upper().map(
+    lambda symbol: results[symbol]["is_compliant"]
+)
+
+df["status"] = df["symbol"].str.upper().map(
+    lambda symbol: results[symbol].get("shariah_compliance_status")
+)
+
+print(df)
+
+```
 ### Market quote
 
 ```python
