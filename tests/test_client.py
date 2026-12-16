@@ -14,6 +14,7 @@ from halalterminal import (
     ApiKeyError,
     Client,
     Disclaimer,
+    HalalTerminalError,
     NotFoundError,
     PortfolioScanResult,
     QuotaExceededError,
@@ -220,6 +221,34 @@ def test_401_raises_api_key_error():
         Client(api_key="k").screen("AAPL")
     assert exc.value.status_code == 401
     assert exc.value.code == "API_KEY_REQUIRED"
+
+
+@responses.activate
+def test_403_raises_api_key_error():
+    responses.add(
+        responses.GET, "https://api.halalterminal.com/api/screen/AAPL",
+        json={"code": "API_KEY_DEACTIVATED", "message": "Key disabled", "detail": None},
+        status=403,
+    )
+    with pytest.raises(ApiKeyError) as exc:
+        Client(api_key="k").screen("AAPL")
+    assert exc.value.status_code == 403
+    assert exc.value.code == "API_KEY_DEACTIVATED"
+
+
+@responses.activate
+@pytest.mark.parametrize("status", [400, 402])
+def test_other_4xx_including_402_raises_base_halal_terminal_error(status):
+    """HTTP 402 is not mapped to QuotaExceededError; unhandled 4xx raises base error."""
+    responses.add(
+        responses.GET, "https://api.halalterminal.com/api/screen/AAPL",
+        json={"code": f"HTTP_{status}", "message": "Client error", "detail": None},
+        status=status,
+    )
+    with pytest.raises(HalalTerminalError) as exc:
+        Client(api_key="k").screen("AAPL")
+    assert type(exc.value) is HalalTerminalError
+    assert exc.value.status_code == status
 
 
 @responses.activate
