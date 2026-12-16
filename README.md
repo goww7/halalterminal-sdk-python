@@ -184,7 +184,10 @@ for h in zakat.raw["holdings"]:
 
 ### Error handling
 
+All non-2xx responses raise a subclass of `HalalTerminalError` (see the full status-code mapping under [Error classes](#error-classes) — note that monthly quota exhaustion returns HTTP **429** with `code="QUOTA_EXCEEDED"`, not `402`).
+
 ```python
+import time
 from halalterminal import (
     Client,
     ApiKeyError,
@@ -203,20 +206,24 @@ except ApiKeyError:
     # 401/403 — key missing, invalid, or deactivated
     print("Check your API key at api.halalterminal.com/dashboard")
 except QuotaExceededError as e:
-    # 429 with code=QUOTA_EXCEEDED — monthly token allowance exhausted
+    # 429 with code="QUOTA_EXCEEDED" — monthly token allowance exhausted (do not retry)
     # e.detail carries the upgrade hint from the API
     print(f"Quota exhausted. Hint: {e.detail}")
-except RateLimitError:
-    # 429 from the upstream rate limiter (distinct from quota)
-    import time; time.sleep(2)
+except RateLimitError as e:
+    # 429 with any other code — either a paid-plan spend cap (OVERAGE_CAP_REACHED,
+    # do not retry) or a short-window rate limit (safe to retry after backing off)
+    if e.code == "OVERAGE_CAP_REACHED":
+        print(f"Billing-period overage cap reached: {e.detail}")
+    else:
+        time.sleep(2)
 except NotFoundError:
-    # 404 — symbol not found in our database
+    # 404 — symbol or resource not found in our database
     print("Unknown ticker")
 except ServerError:
-    # 5xx — server-side error, safe to retry with exponential backoff
+    # 5xx (e.g. 500 or 503 SERVER_BUSY) — server-side error, safe to retry with backoff
     raise
 except HalalTerminalError as e:
-    # Catch-all for any other non-2xx response
+    # Catch-all for any other 4xx response (e.g. 400, 402, 422)
     print(e.status_code, e.code, str(e))
 ```
 
@@ -374,12 +381,12 @@ All exceptions inherit from `HalalTerminalError` and carry `.status_code`, `.cod
 
 | Exception | HTTP status | Trigger |
 |-----------|-------------|---------|
-| `ApiKeyError` | 401 / 403 | Key missing, invalid, expired, or deactivated. |
-| `NotFoundError` | 404 | Symbol or resource not found. |
-| `QuotaExceededError` | 429 (`QUOTA_EXCEEDED`) | Monthly token allowance exhausted. `.detail` contains the upgrade hint. |
-| `RateLimitError` | 429 (other) | Upstream rate limiter. Retry with backoff. |
-| `ServerError` | 5xx | Server-side failure. Safe to retry with exponential backoff. |
-| `HalalTerminalError` | any other 4xx | Catch-all for unexpected non-2xx responses. |
+| `ApiKeyError` | `401` / `403` | Key missing (`API_KEY_REQUIRED`), invalid (`INVALID_API_KEY`), expired, or deactivated (`API_KEY_DEACTIVATED`). |
+| `NotFoundError` | `404` | Symbol or resource not found (`HTTP_404`). |
+| `QuotaExceededError` | `429` (`code == "QUOTA_EXCEEDED"`) | Monthly token allowance exhausted (the API uses `429`, not `402`). `.detail` contains the upgrade hint; do not retry. |
+| `RateLimitError` | `429` (`code != "QUOTA_EXCEEDED"`) | Short-window rate limiter (retry with backoff) or paid-plan spend cap (`OVERAGE_CAP_REACHED`, do not retry). |
+| `ServerError` | `5xx` | Server-side failure (e.g. `500 INTERNAL_ERROR`, `503 SERVER_BUSY`). Safe to retry with exponential backoff. |
+| `HalalTerminalError` | any other `4xx` (e.g. `400`, `402`, `422`) | Base catch-all for unexpected non-2xx responses (including HTTP `402`, which is **not** mapped to `QuotaExceededError`). |
 
 ---
 
